@@ -10,6 +10,7 @@ public final class TestRunner {
             "com.audiolayer.audio.HashServiceStreamTest",
             "com.audiolayer.audio.InputAudioScannerTest",
             "com.audiolayer.audio.StreamLoopControllerTest",
+            "com.audiolayer.audio.Mp3SoundInstanceTrimTest",
             "com.audiolayer.cache.JsonCacheIndexRepositoryTest",
             "com.audiolayer.commands.AudiolayerCommandSupportTest",
             "com.audiolayer.commands.AudiolayerCommandReloadTest",
