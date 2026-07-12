@@ -89,6 +89,7 @@ public final class Mp3SoundInstance {
 
     private void streamLoop() {
         StreamLoopController loop = new StreamLoopController(count, startSeconds, durationSeconds);
+        boolean drainingAfterEnd = false;
 
         try {
             Deque<Integer> freeBuffers = new ArrayDeque<>();
@@ -118,7 +119,7 @@ public final class Mp3SoundInstance {
                 AL10.alSourcePlay(alSource);
             }
 
-            while (!stopped.get() && !loop.isFinished()) {
+            while (!stopped.get()) {
                 int processed = AL10.alGetSourcei(alSource, AL10.AL_BUFFERS_PROCESSED);
                 while (processed-- > 0) {
                     int[] unqueued = new int[1];
@@ -126,7 +127,7 @@ public final class Mp3SoundInstance {
                     freeBuffers.add(unqueued[0]);
                 }
 
-                while (!freeBuffers.isEmpty() && !loop.isFinished()) {
+                while (!freeBuffers.isEmpty() && !drainingAfterEnd) {
                     short[] pcm = collectFrames(decoder, BUFFER_SIZE_SAMPLES * decoder.channels());
                     StreamLoopController.Action action = pcm == null
                             ? loop.onEndOfFile()
@@ -142,6 +143,7 @@ public final class Mp3SoundInstance {
                             loop.advance((float) (pcm.length / decoder.channels()) / sampleRate);
                         }
                     } else if (action == StreamLoopController.Action.STOP) {
+                        drainingAfterEnd = true;
                         break;
                     }
 
@@ -157,7 +159,7 @@ public final class Mp3SoundInstance {
                     AL10.alSourcePlay(alSource);
                 }
 
-                if (!isBuffersQueued() && loop.isFinished()) break;
+                if (drainingAfterEnd && !isBuffersQueued()) break;
 
                 Thread.sleep(15);
             }
