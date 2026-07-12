@@ -61,6 +61,7 @@ public final class StreamLoopController {
 
     public boolean isFinished() { return finished; }
     public float startSeconds()  { return startSeconds; }
+    public float remainingSeconds() { return endSeconds - secondsStreamed; }
 
     public enum Action { CONTINUE, RESTART, STOP }
 }

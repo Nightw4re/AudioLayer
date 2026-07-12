@@ -129,28 +129,40 @@ public final class Mp3SoundInstance {
 
                 while (!freeBuffers.isEmpty() && !drainingAfterEnd) {
                     short[] pcm = collectFrames(decoder, BUFFER_SIZE_SAMPLES * decoder.channels());
+                    short[] queuedPcm = pcm;
+                    float chunkSeconds = pcm == null ? 0f : (float) (pcm.length / decoder.channels()) / sampleRate;
+                    if (pcm != null && durationSeconds > 0f) {
+                        queuedPcm = trimToLoopBoundary(pcm, decoder.channels(), sampleRate, loop.remainingSeconds());
+                        chunkSeconds = (float) (queuedPcm.length / decoder.channels()) / sampleRate;
+                    }
                     StreamLoopController.Action action = pcm == null
                             ? loop.onEndOfFile()
-                            : loop.advance((float) (pcm.length / decoder.channels()) / sampleRate);
+                            : loop.advance(chunkSeconds);
 
                     if (action == StreamLoopController.Action.RESTART) {
                         decoder.close();
                         decoder = openDecoder(loop.startSeconds());
                         if (decoder == null) break;
-                        if (pcm == null) {
-                            pcm = collectFrames(decoder, BUFFER_SIZE_SAMPLES * decoder.channels());
-                            if (pcm == null) break;
-                            loop.advance((float) (pcm.length / decoder.channels()) / sampleRate);
+                        if (queuedPcm == null) {
+                            queuedPcm = collectFrames(decoder, BUFFER_SIZE_SAMPLES * decoder.channels());
+                            if (queuedPcm == null) break;
+                            if (durationSeconds > 0f) {
+                                queuedPcm = trimToLoopBoundary(queuedPcm, decoder.channels(), sampleRate, loop.remainingSeconds());
+                            }
+                            loop.advance((float) (queuedPcm.length / decoder.channels()) / sampleRate);
                         }
                     } else if (action == StreamLoopController.Action.STOP) {
                         drainingAfterEnd = true;
-                        break;
                     }
 
-                    if (pcm == null) break;
+                    if (queuedPcm == null) break;
                     int bufferId = freeBuffers.poll();
-                    uploadBuffer(bufferId, pcm, format, sampleRate);
+                    uploadBuffer(bufferId, queuedPcm, format, sampleRate);
                     AL10.alSourceQueueBuffers(alSource, new int[]{bufferId});
+
+                    if (action == StreamLoopController.Action.STOP) {
+                        break;
+                    }
                 }
 
                 // restart if underrun
@@ -226,6 +238,20 @@ public final class Mp3SoundInstance {
         for (short s : pcm) bb.putShort(s);
         bb.flip();
         AL10.alBufferData(bufferId, format, bb, sampleRate);
+    }
+
+    private short[] trimToLoopBoundary(short[] pcm, int channels, int sampleRate, float remainingSeconds) {
+        if (remainingSeconds == Float.MAX_VALUE || remainingSeconds <= 0f) {
+            return pcm;
+        }
+        int maxSamplesPerChannel = Math.max(1, (int) Math.ceil(remainingSeconds * sampleRate));
+        int maxSamples = maxSamplesPerChannel * channels;
+        if (pcm.length <= maxSamples) {
+            return pcm;
+        }
+        short[] trimmed = new short[maxSamples];
+        System.arraycopy(pcm, 0, trimmed, 0, maxSamples);
+        return trimmed;
     }
 
     private void applyEdgeFade(short[] pcm) {
