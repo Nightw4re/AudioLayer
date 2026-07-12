@@ -102,13 +102,42 @@ public final class Mp3SoundInstance {
             int sampleRate = decoder.sampleRate();
 
             // fill initial buffers
-            for (int i = 0; i < BUFFER_COUNT && !freeBuffers.isEmpty(); i++) {
+            for (int i = 0; i < BUFFER_COUNT && !freeBuffers.isEmpty() && !drainingAfterEnd; i++) {
                 int bufferId = freeBuffers.poll();
                 short[] pcm = collectFrames(decoder, BUFFER_SIZE_SAMPLES * decoder.channels());
-                if (pcm == null) break;
-                uploadBuffer(bufferId, pcm, format, sampleRate);
+                short[] queuedPcm = pcm;
+                float chunkSeconds = pcm == null ? 0f : (float) (pcm.length / decoder.channels()) / sampleRate;
+                if (pcm != null && durationSeconds > 0f) {
+                    queuedPcm = trimToLoopBoundary(pcm, decoder.channels(), sampleRate, loop.remainingSeconds());
+                    chunkSeconds = (float) (queuedPcm.length / decoder.channels()) / sampleRate;
+                }
+                StreamLoopController.Action action = pcm == null
+                        ? loop.onEndOfFile()
+                        : loop.advance(chunkSeconds);
+
+                if (action == StreamLoopController.Action.RESTART) {
+                    decoder.close();
+                    decoder = openDecoder(loop.startSeconds());
+                    if (decoder == null) break;
+                    if (queuedPcm == null) {
+                        queuedPcm = collectFrames(decoder, BUFFER_SIZE_SAMPLES * decoder.channels());
+                        if (queuedPcm == null) break;
+                        if (durationSeconds > 0f) {
+                            queuedPcm = trimToLoopBoundary(queuedPcm, decoder.channels(), sampleRate, loop.remainingSeconds());
+                        }
+                        loop.advance((float) (queuedPcm.length / decoder.channels()) / sampleRate);
+                    }
+                } else if (action == StreamLoopController.Action.STOP) {
+                    drainingAfterEnd = true;
+                }
+
+                if (queuedPcm == null) break;
+                uploadBuffer(bufferId, queuedPcm, format, sampleRate);
                 AL10.alSourceQueueBuffers(alSource, new int[]{bufferId});
-                loop.advance((float) (pcm.length / decoder.channels()) / sampleRate);
+
+                if (action == StreamLoopController.Action.STOP) {
+                    break;
+                }
             }
 
             // Give OpenAL a bit more runway before starting playback.
