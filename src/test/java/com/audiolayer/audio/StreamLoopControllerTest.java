@@ -25,16 +25,20 @@ public final class StreamLoopControllerTest {
         // play 3x with 1s duration starting at 2s — each loop covers [2, 3)
         {
             StreamLoopController c = new StreamLoopController(3, 2f, 1f);
+            TestAssertions.assertEquals(1f, c.remainingSeconds());
             // advance within segment — no boundary yet
             TestAssertions.assertEquals(StreamLoopController.Action.CONTINUE, c.advance(0.5f));
             TestAssertions.assertTrue(!c.isFinished());
+            TestAssertions.assertEquals(0.5f, c.remainingSeconds());
             // cross the 3s boundary — loop 1 ends, restart
             TestAssertions.assertEquals(StreamLoopController.Action.RESTART, c.advance(0.6f));
             TestAssertions.assertTrue(!c.isFinished());
+            TestAssertions.assertEquals(1f, c.remainingSeconds());
             // second loop — cross boundary again
             TestAssertions.assertEquals(StreamLoopController.Action.CONTINUE, c.advance(0.5f));
             TestAssertions.assertEquals(StreamLoopController.Action.RESTART, c.advance(0.6f));
             TestAssertions.assertTrue(!c.isFinished());
+            TestAssertions.assertEquals(1f, c.remainingSeconds());
             // third loop — cross boundary → stop
             TestAssertions.assertEquals(StreamLoopController.Action.CONTINUE, c.advance(0.5f));
             TestAssertions.assertEquals(StreamLoopController.Action.STOP, c.advance(0.6f));

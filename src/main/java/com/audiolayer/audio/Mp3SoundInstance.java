@@ -89,6 +89,7 @@ public final class Mp3SoundInstance {
 
     private void streamLoop() {
         StreamLoopController loop = new StreamLoopController(count, startSeconds, durationSeconds);
+        boolean drainingAfterEnd = false;
 
         try {
             Deque<Integer> freeBuffers = new ArrayDeque<>();
@@ -101,13 +102,42 @@ public final class Mp3SoundInstance {
             int sampleRate = decoder.sampleRate();
 
             // fill initial buffers
-            for (int i = 0; i < BUFFER_COUNT && !freeBuffers.isEmpty(); i++) {
+            for (int i = 0; i < BUFFER_COUNT && !freeBuffers.isEmpty() && !drainingAfterEnd; i++) {
                 int bufferId = freeBuffers.poll();
                 short[] pcm = collectFrames(decoder, BUFFER_SIZE_SAMPLES * decoder.channels());
-                if (pcm == null) break;
-                uploadBuffer(bufferId, pcm, format, sampleRate);
+                short[] queuedPcm = pcm;
+                float chunkSeconds = pcm == null ? 0f : (float) (pcm.length / decoder.channels()) / sampleRate;
+                if (pcm != null && durationSeconds > 0f) {
+                    queuedPcm = AudioChunkTrimmer.trimToLoopBoundary(pcm, decoder.channels(), sampleRate, loop.remainingSeconds());
+                    chunkSeconds = (float) (queuedPcm.length / decoder.channels()) / sampleRate;
+                }
+                StreamLoopController.Action action = pcm == null
+                        ? loop.onEndOfFile()
+                        : loop.advance(chunkSeconds);
+
+                if (action == StreamLoopController.Action.RESTART) {
+                    decoder.close();
+                    decoder = openDecoder(loop.startSeconds());
+                    if (decoder == null) break;
+                    if (queuedPcm == null) {
+                        queuedPcm = collectFrames(decoder, BUFFER_SIZE_SAMPLES * decoder.channels());
+                        if (queuedPcm == null) break;
+                        if (durationSeconds > 0f) {
+                            queuedPcm = AudioChunkTrimmer.trimToLoopBoundary(queuedPcm, decoder.channels(), sampleRate, loop.remainingSeconds());
+                        }
+                        loop.advance((float) (queuedPcm.length / decoder.channels()) / sampleRate);
+                    }
+                } else if (action == StreamLoopController.Action.STOP) {
+                    drainingAfterEnd = true;
+                }
+
+                if (queuedPcm == null) break;
+                uploadBuffer(bufferId, queuedPcm, format, sampleRate);
                 AL10.alSourceQueueBuffers(alSource, new int[]{bufferId});
-                loop.advance((float) (pcm.length / decoder.channels()) / sampleRate);
+
+                if (action == StreamLoopController.Action.STOP) {
+                    break;
+                }
             }
 
             // Give OpenAL a bit more runway before starting playback.
@@ -118,7 +148,7 @@ public final class Mp3SoundInstance {
                 AL10.alSourcePlay(alSource);
             }
 
-            while (!stopped.get() && !loop.isFinished()) {
+            while (!stopped.get()) {
                 int processed = AL10.alGetSourcei(alSource, AL10.AL_BUFFERS_PROCESSED);
                 while (processed-- > 0) {
                     int[] unqueued = new int[1];
@@ -126,29 +156,42 @@ public final class Mp3SoundInstance {
                     freeBuffers.add(unqueued[0]);
                 }
 
-                while (!freeBuffers.isEmpty() && !loop.isFinished()) {
+                while (!freeBuffers.isEmpty() && !drainingAfterEnd) {
                     short[] pcm = collectFrames(decoder, BUFFER_SIZE_SAMPLES * decoder.channels());
+                    short[] queuedPcm = pcm;
+                    float chunkSeconds = pcm == null ? 0f : (float) (pcm.length / decoder.channels()) / sampleRate;
+                    if (pcm != null && durationSeconds > 0f) {
+                        queuedPcm = AudioChunkTrimmer.trimToLoopBoundary(pcm, decoder.channels(), sampleRate, loop.remainingSeconds());
+                        chunkSeconds = (float) (queuedPcm.length / decoder.channels()) / sampleRate;
+                    }
                     StreamLoopController.Action action = pcm == null
                             ? loop.onEndOfFile()
-                            : loop.advance((float) (pcm.length / decoder.channels()) / sampleRate);
+                            : loop.advance(chunkSeconds);
 
                     if (action == StreamLoopController.Action.RESTART) {
                         decoder.close();
                         decoder = openDecoder(loop.startSeconds());
                         if (decoder == null) break;
-                        if (pcm == null) {
-                            pcm = collectFrames(decoder, BUFFER_SIZE_SAMPLES * decoder.channels());
-                            if (pcm == null) break;
-                            loop.advance((float) (pcm.length / decoder.channels()) / sampleRate);
+                        if (queuedPcm == null) {
+                            queuedPcm = collectFrames(decoder, BUFFER_SIZE_SAMPLES * decoder.channels());
+                            if (queuedPcm == null) break;
+                            if (durationSeconds > 0f) {
+                                queuedPcm = AudioChunkTrimmer.trimToLoopBoundary(queuedPcm, decoder.channels(), sampleRate, loop.remainingSeconds());
+                            }
+                            loop.advance((float) (queuedPcm.length / decoder.channels()) / sampleRate);
                         }
                     } else if (action == StreamLoopController.Action.STOP) {
-                        break;
+                        drainingAfterEnd = true;
                     }
 
-                    if (pcm == null) break;
+                    if (queuedPcm == null) break;
                     int bufferId = freeBuffers.poll();
-                    uploadBuffer(bufferId, pcm, format, sampleRate);
+                    uploadBuffer(bufferId, queuedPcm, format, sampleRate);
                     AL10.alSourceQueueBuffers(alSource, new int[]{bufferId});
+
+                    if (action == StreamLoopController.Action.STOP) {
+                        break;
+                    }
                 }
 
                 // restart if underrun
@@ -157,7 +200,7 @@ public final class Mp3SoundInstance {
                     AL10.alSourcePlay(alSource);
                 }
 
-                if (!isBuffersQueued() && loop.isFinished()) break;
+                if (drainingAfterEnd && !isBuffersQueued()) break;
 
                 Thread.sleep(15);
             }

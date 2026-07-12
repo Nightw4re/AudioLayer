@@ -102,3 +102,30 @@ into a jukebox triggers the PlaySoundEvent hook and plays the MP3.
    /audiolayer debug audiolayer:sample
    ```
 4. **Expected:** response shows `source=ok`, a non-zero duration, and a valid file path
+
+---
+
+## Scenario 8 — Reproduce short-sample truncation before playback fix
+
+**Goal:** Reproduce the bug where a very short MP3 does not fully play when `count=1`.
+
+1. Prepare a very short MP3 clip, ideally about `0.5s` to `1.3s`
+2. Place it at:
+   ```
+   config/audiolayer/input/sample.mp3
+   ```
+3. Start the client and run:
+   ```
+   /audiolayer reload
+   /audiolayer debug audiolayer:sample
+   ```
+4. Confirm the reported duration is short and non-zero
+5. Run:
+   ```
+   /audiolayer play audiolayer:sample
+   /audiolayer play audiolayer:sample 1 0 0
+   /audiolayer play audiolayer:sample 3
+   /audiolayer play audiolayer:sample 4
+   ```
+6. **Expected before fix:** `count=1` may play nothing or only a cut fragment, `count=3` may play only part of the clip, and `count=4` may play nearly the full clip plus a small fragment of the next repetition
+7. **Expected after fix:** `count=1` plays the clip exactly once to the end, `count=3` plays it exactly three times, and `count=4` plays it exactly four times
