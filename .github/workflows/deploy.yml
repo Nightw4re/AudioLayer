@@ -112,7 +112,7 @@ jobs:
           files: build/libs/audiolayer-neoforge-${{ env.MC_VERSION }}-${{ needs.version_check.outputs.current }}.jar
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: audiolayer-neoforge-${{ env.MC_VERSION }}-${{ needs.version_check.outputs.current }}
           path: build/libs/audiolayer-neoforge-${{ env.MC_VERSION }}-${{ needs.version_check.outputs.current }}.jar
